@@ -33,6 +33,7 @@ This paper establishes that **Venn--Abers width primarily reflects local calibra
    $$\text{outcome ambiguity} \;\neq\; \text{base-model epistemic uncertainty} \;\neq\; \text{calibration leverage / support}$$
    - **Outcome Ambiguity** (label noise proxy): $A(x) = \hat p(x)(1 - \hat p(x))$
    - **Base-Model Epistemic Uncertainty**: $E_{\text{model}}(x) = \text{SD}_b(g_b(x))$ across bootstrap training refits
+   - **Calibration Instability**: $\sigma_{\text{cal}}(x)$, the sampling SD of the calibrated probability. Synthetic experiments compute it exactly over fresh calibration sets; real-data experiments estimate it by $m$-out-of-$n$ subsampling ($m = n/10$, rescaled by $(m/n)^{1/3}$). The ordinary bootstrap is not used for this, because it is inconsistent for isotonic estimators at a point (Sen, Banerjee & Woodroofe, 2010).
    - **Calibration Leverage / Support**: $w(x) = p_1(x) - p_0(x)$
 
 Controlled interventions on real tabular benchmarks (**UCI Adult**, **UCI Bank Marketing**, **UCI Spambase**) directly confirm this separation: thinning local calibration support systematically inflates width and calibration instability while base-model uncertainty is held fixed by construction.
@@ -49,7 +50,7 @@ va-width-experiments/
 ├── LICENSE                             # MIT License
 ├── data/                               # Canonical precomputed experimental results
 │   ├── calibration_resampling_baseline.csv   # Table 1: Calibration resampling baseline
-│   ├── classifier_bootstrap_n500.csv         # Figure 2: Pointwise classifier bootstrap (N=500)
+│   ├── classifier_bootstrap_n500.csv         # Figure 2: Pointwise sampling SD over fresh calibration sets (N=500)
 │   ├── SCALING_IDEALISED.csv                 # Figure 3: Idealised sample-size scaling laws
 │   ├── proposition1_convergence.csv          # Table 2 & Figure 4: W2 exponent convergence
 │   ├── proposition1_convergence_bootstrap.csv# Table 2: 1000 bootstrap draws per calibration size
@@ -125,7 +126,7 @@ Individual experiments can also be executed independently:
 | Experiment | Target Assets | Command | Expected Runtime |
 |---|---|---|---|
 | **1. Resampling Baseline** | Table 1 | `python src/run_calibration_resampling_baseline.py` | ~15 sec |
-| **2. Classifier Bootstrap** | Figure 2 | `python src/run_experiment_classifier_bootstrap_n500.py` | ~25 sec |
+| **2. Classifier Calibration Instability** | Figure 2 | `python src/run_experiment_classifier_bootstrap_n500.py` | ~25 sec |
 | **3. Idealised Scaling** | Figure 3 | `python src/run_idealised_scaling.py` | ~20 sec |
 | **4. Exponent Convergence** | Table 2, Figure 4 | `python src/run_experiment_w2_convergence.py` | ~2 min |
 | **5. Non-Monotonic Scaling** | Figure 5 | `python src/non_monotonic_experiments.py` | ~10 sec |

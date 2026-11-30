@@ -55,7 +55,7 @@ def main():
     df_boot = pd.read_csv(os.path.join(data_dir, "classifier_bootstrap_n500.csv"))
     w = df_boot["width"].values
     u = df_boot["u_cal"].values
-    sd = df_boot["bootstrap_sd"].values
+    sd = df_boot["sampling_sd"].values
     n_test = len(df_boot)
     
     pw, _ = pearsonr(w, sd)
@@ -299,8 +299,8 @@ def main():
 \\newcommand{{\\NonMonoRegimeDSlope}}{{{manifest['figure_5_non_monotonic']['regime_d_slope']:.3f}}}
 
 % Table 3: CIFAR-10H Crowd Correlations
-\\newcommand{{\\CifarBootPearson}}{{{manifest['table_3_cifar_correlations']['bootstrap_instability']['pearson']:.4f}}}
-\\newcommand{{\\CifarBootSpearman}}{{{manifest['table_3_cifar_correlations']['bootstrap_instability']['spearman']:.4f}}}
+\\newcommand{{\\CifarBootPearson}}{{{manifest['table_3_cifar_correlations']['sampling_instability']['pearson']:.4f}}}
+\\newcommand{{\\CifarBootSpearman}}{{{manifest['table_3_cifar_correlations']['sampling_instability']['spearman']:.4f}}}
 \\newcommand{{\\CifarDisPearson}}{{{manifest['table_3_cifar_correlations']['annotator_disagreement']['pearson']:.4f}}}
 \\newcommand{{\\CifarDisSpearman}}{{{manifest['table_3_cifar_correlations']['annotator_disagreement']['spearman']:.4f}}}
 \\newcommand{{\\CifarEntPearson}}{{{manifest['table_3_cifar_correlations']['annotator_entropy']['pearson']:.4f}}}
