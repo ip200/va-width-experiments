@@ -311,7 +311,7 @@ def generate_figures6_7_and_table4_real_data():
     ax1.legend(loc="upper right", framealpha=0.9)
 
     ax2.set_xlabel("Retained local calibration support (%)")
-    ax2.set_ylabel(r"Calibration instability $\sigma_{\mathrm{cal}}$ (subsampling)")
+    ax2.set_ylabel(r"Calibration instability $\sigma_{\mathrm{cal}}$")
     ax2.set_title(r"(b) Calibration instability vs. local support")
     ax2.invert_xaxis()
     ax2.set_ylim(0.015, 0.12)

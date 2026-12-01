@@ -14,11 +14,13 @@ Key features:
      training-support effect) and (b) means those models may stop before the stated max_iter=200.
   2. Exact Venn-Abers computation via C-optimized isotonic regression (fast_va_scalar).
   3. Proper aggregation over R_thin = 100 independent local thinning replicates. For each thinned set,
-     calibration instability sigma_cal is estimated by m-out-of-n SUBSAMPLING (Politis & Romano 1994):
-     B_cal subsamples of size m = SUBSAMPLE_FRACTION * n drawn without replacement, with the SD rescaled
-     to sample size n by the isotonic rate, (m / n)^{1/3}. The ordinary n-out-of-n bootstrap is NOT used:
-     it is inconsistent for isotonic estimators at a point (Kosorok 2008; Sen, Banerjee & Woodroofe
-     2010), so its SD does not converge to the sampling SD. See subsampling_sd() below.
+     calibration instability sigma_cal is estimated by a SMOOTHED BOOTSTRAP (Kosorok 2008; Sen, Banerjee
+     & Woodroofe 2010): the calibration scores of the (thinned) set are kept fixed and B_cal fresh label
+     vectors are drawn from a smoothed, monotone estimate of the calibration curve fitted on the full
+     calibration set. The ordinary n-out-of-n bootstrap is NOT used: it is inconsistent for isotonic
+     estimators at a point. m-out-of-n subsampling is not used either: under strong local thinning the
+     subsamples leave too few local points and it underestimates instability (down to about 0.70 of the
+     true value in known-truth checks). See smoothed_bootstrap_sd() below.
   4. Pre-specified target test points across score space (s ~ 0.20, 0.35, 0.50, 0.65, 0.80)
      saved to results/real_data_selected_points.csv.
   5. Canonical output paths: data/, paper/, results/.
@@ -41,7 +43,7 @@ from sklearn.datasets import fetch_openml
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OrdinalEncoder
 from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.isotonic import isotonic_regression
+from sklearn.isotonic import IsotonicRegression, isotonic_regression
 from sklearn.metrics import accuracy_score, brier_score_loss, roc_auc_score
 from venn_abers import VennAbers
 from fast_venn_abers import exact_va_probs, exact_va_scalar
@@ -86,34 +88,72 @@ def fast_va_scalar(s_cal: np.ndarray, y_cal: np.ndarray, s_target: float):
     return exact_va_scalar(s_cal, y_cal, s_target)
 
 
-# Subsample size as a fraction of the calibration set for m-out-of-n subsampling.
-# Validated on synthetic designs with known truth (n = 500 to 10,000): m = n/10
-# recovers the true sampling SD of the Venn--Abers midpoint to within about
-# 7--17% (slightly conservative-low), with a coefficient of variation that falls
-# as n grows (about 0.07--0.09 at n = 10,000), whereas the nonparametric
-# bootstrap's coefficient of variation stays near 0.15--0.23 at every n.
-SUBSAMPLE_FRACTION = 0.10
+# Bandwidth of the smoothed bootstrap, in rank units: h = SMOOTH_BW_FACTOR * n^{-1/5}.
+# Known-truth checks under local thinning (n = 1,150 and 12,000; retained
+# fractions 1 and 0.125; targets at score 0.5 and 0.9) gave mean ratios to the
+# true sampling SD of 0.97--1.10 (coefficient of variation 0.04--0.09), slightly
+# high near the edge of the score range. Bandwidth factors 0.25--0.5 behave
+# alike; 1.0 oversmooths and biases low by about 10% at small n. For
+# comparison, the n-out-of-n bootstrap gave 0.84--0.97 with CV 0.13--0.18, and
+# m = n/10 subsampling 0.70--0.92, falling as local thinning increases.
+SMOOTH_BW_FACTOR = 0.5
 
 
-def subsampling_sd(s_cal, y_cal, s_eval, n_sub, rng, frac=SUBSAMPLE_FRACTION):
+def make_smoothed_calibration_curve(s_cal, y_cal, bw_factor=SMOOTH_BW_FACTOR, grid_size=801):
     """
-    m-out-of-n subsampling estimate of the sampling SD of the Venn--Abers
-    midpoint at the scores s_eval, for a calibration set of size n = len(s_cal).
+    Smoothed, monotone estimate of the calibration curve theta(s) = P(Y=1 | s),
+    used as the data-generating process of the smoothed bootstrap.
 
-    Draws n_sub subsamples of size m = max(20, round(frac * n)) WITHOUT
-    replacement, recomputes the midpoint on each, and rescales the SD across
-    subsamples from size m to size n using the n^{-1/3} isotonic rate:
-        sigma_n ~= SD_m * (m / n)^{1/3}.
+    Fits isotonic regression on (s_cal, y_cal), smooths the fitted values by
+    local-linear Gaussian-kernel regression in rank space (bandwidth
+    bw_factor * n^{-1/5}; local-linear avoids the flattening of ordinary kernel
+    smoothing at the ends of the score range), and projects the result back
+    onto nondecreasing functions with isotonic regression on the grid.
+    Returns a function mapping scores to probabilities.
+    """
+    s_cal = np.asarray(s_cal, dtype=float)
+    y_cal = np.asarray(y_cal, dtype=float)
+    n = len(s_cal)
+    order = np.argsort(s_cal, kind="stable")
+    s_sorted = s_cal[order]
+    iso = IsotonicRegression(out_of_bounds="clip").fit(s_cal, y_cal).predict(s_sorted)
+    u = (np.arange(n) + 0.5) / n
+    h = bw_factor * n ** (-1.0 / 5.0)
+    grid = np.linspace(0.0, 1.0, grid_size)
+    theta_grid = np.empty(grid_size)
+    for start in range(0, grid_size, 64):
+        g = grid[start:start + 64]
+        d = u[None, :] - g[:, None]
+        K = np.exp(-0.5 * (d / h) ** 2)
+        s0, s1, s2 = K.sum(1), (K * d).sum(1), (K * d * d).sum(1)
+        t0, t1 = K @ iso, (K * d) @ iso
+        theta_grid[start:start + 64] = (s2 * t0 - s1 * t1) / (s0 * s2 - s1 * s1)
+    theta_grid = np.clip(isotonic_regression(theta_grid), 1e-6, 1 - 1e-6)
+
+    def curve(s):
+        r = np.searchsorted(s_sorted, np.asarray(s, dtype=float), side="right")
+        return np.interp(np.clip((r - 0.5) / n, 0.0, 1.0), grid, theta_grid)
+
+    return curve
+
+
+def smoothed_bootstrap_sd(s_design, s_eval, curve, n_boot, rng):
+    """
+    Smoothed-bootstrap estimate of the sampling SD of the Venn--Abers midpoint
+    at the scores s_eval, for a calibration set with scores s_design.
+
+    Keeps the calibration scores fixed and draws n_boot fresh label vectors
+    y* ~ Bernoulli(curve(s_design)), recomputing the midpoint each time.
     Returns an array of the same length as s_eval.
     """
-    n = len(s_cal)
-    m = int(min(n - 1, max(20, round(frac * n))))
+    s_design = np.asarray(s_design, dtype=float)
     s_eval = np.atleast_1d(np.asarray(s_eval, dtype=float))
-    preds = np.empty((n_sub, len(s_eval)))
-    for b in range(n_sub):
-        idx = rng.choice(n, size=m, replace=False)
-        preds[b] = compute_va_probs(s_cal[idx], y_cal[idx], s_eval)[2]
-    return np.std(preds, axis=0, ddof=1) * (m / n) ** (1.0 / 3.0)
+    theta = curve(s_design)
+    preds = np.empty((n_boot, len(s_eval)))
+    for b in range(n_boot):
+        y_star = (rng.random(len(s_design)) < theta).astype(float)
+        preds[b] = compute_va_probs(s_design, y_star, s_eval)[2]
+    return np.std(preds, axis=0, ddof=1)
 
 
 def compute_va_probs(s_cal: np.ndarray, y_cal: np.ndarray, s_test: np.ndarray):
@@ -179,7 +219,7 @@ def _process_single_thinning_target(
 ):
     """
     Processes all thinning fractions for one target score across R_thin replicates
-    and B_cal subsamples (m-out-of-n, without replacement) per replicate.
+    and B_cal smoothed-bootstrap label draws per replicate.
     """
     n_cal = len(s_cal)
     rank_target = np.mean(s_cal <= s_target)
@@ -187,6 +227,10 @@ def _process_single_thinning_target(
     nbr_mask = rank_dist <= 0.05
     nbr_indices = np.where(nbr_mask)[0]
     non_nbr_indices = np.where(~nbr_mask)[0]
+
+    # Smoothed calibration curve from the FULL calibration set: the data-generating
+    # process for the smoothed bootstrap at every thinning level.
+    curve = make_smoothed_calibration_curve(s_cal, y_cal)
 
     rows = []
     for frac in thin_fractions:
@@ -210,11 +254,10 @@ def _process_single_thinning_target(
             _, _, _, w_curr = fast_va_scalar(s_cal_curr, y_cal_curr, s_target)
             w_reps[r] = w_curr
 
-            # 2. Calibration instability of that SAME thinned set via
-            # m-out-of-n subsampling (the n-out-of-n bootstrap is inconsistent
-            # for isotonic estimators at a point).
+            # 2. Calibration instability of that SAME thinned design via the
+            # smoothed bootstrap (scores fixed, labels redrawn from the curve).
             sigma_cal_reps[r] = float(
-                subsampling_sd(s_cal_curr, y_cal_curr, s_target, B_cal, thin_rng)[0]
+                smoothed_bootstrap_sd(s_cal_curr, s_target, curve, B_cal, thin_rng)[0]
             )
 
         rows.append({
@@ -328,7 +371,7 @@ def run_experiment_for_dataset(
     n_cal = len(s_cal)
     cal_ranks = stats.rankdata(s_cal) / n_cal
 
-    print(f"Running Local Calibration Support Thinning (R_thin={R_thin}, B_cal={B_cal} subsamples, m = {SUBSAMPLE_FRACTION:.0%} of n)...")
+    print(f"Running Local Calibration Support Thinning (R_thin={R_thin}, B_cal={B_cal} smoothed-bootstrap draws)...")
     parallel_jobs = []
     for tgt_name, t_idx in zip(target_names, target_indices):
         parallel_jobs.append(
@@ -406,9 +449,10 @@ def run_experiment_for_dataset(
     a_eval = ambiguity_test[eval_indices]
     u_cal_eval = u_cal_test[eval_indices]
 
-    print(f"Computing calibration instability (m-out-of-n subsampling, m = {SUBSAMPLE_FRACTION:.0%} of n, "
-          f"200 subsamples) on {n_eval} held-out test points...")
-    sigma_cal_eval = subsampling_sd(s_cal, y_cal, s_test_eval, 200, set_seed(seed + 90000))
+    print(f"Computing calibration instability (smoothed bootstrap, 200 draws) on {n_eval} held-out test points...")
+    sigma_cal_eval = smoothed_bootstrap_sd(
+        s_cal, s_test_eval, make_smoothed_calibration_curve(s_cal, y_cal), 200, set_seed(seed + 90000)
+    )
 
     df_points = pd.DataFrame({
         "dataset": dataset_name,
@@ -573,7 +617,7 @@ def generate_figures_and_tables(df_all_thinning, df_all_reverse, df_all_points, 
         ax1.plot(fracs, mean_by_frac["mean_width"], f"{markers[ds]}-", color=palette[ds],
                  lw=1.8, label=ds_labels[ds])
         
-        # Panel B: Calibration instability (subsampling SD) vs retained fraction
+        # Panel B: Calibration instability (smoothed bootstrap) vs retained fraction
         ax2.plot(fracs, mean_by_frac["mean_sigma_cal"], f"{markers[ds]}-", color=palette[ds],
                  lw=1.8, label=ds_labels[ds])
 
@@ -589,7 +633,7 @@ def generate_figures_and_tables(df_all_thinning, df_all_reverse, df_all_points, 
     ax1.legend(loc="upper right", framealpha=0.9)
 
     ax2.set_xlabel("Retained local calibration support (%)")
-    ax2.set_ylabel(r"Calibration instability $\sigma_{\mathrm{cal}}$ (subsampling)")
+    ax2.set_ylabel(r"Calibration instability $\sigma_{\mathrm{cal}}$")
     ax2.set_title(r"(b) Calibration instability vs. local support")
     ax2.invert_xaxis()
     ax2.set_ylim(0.015, 0.12)
@@ -654,7 +698,7 @@ def generate_figures_and_tables(df_all_thinning, df_all_reverse, df_all_points, 
         r"\begin{table}[htbp]",
         r"\centering",
         r"\small",
-        r"\caption{Held-out real-data comparison of calibration-instability models across three public tabular benchmarks ($N=500$ test points; calibration instability $\sigma_{\mathrm{cal}}$ estimated by $200$ subsamples of size $m=n/10$ drawn without replacement, rescaled by $(m/n)^{1/3}$). Model A uses score-conditional outcome ambiguity $A(x)=\hat p(1-\hat p)$; Model B adds base-model epistemic uncertainty $E_{\mathrm{model}}(x)$; Model C adds Venn--Abers width $w(x)$; Model D replaces $w$ with the theory-predicted composite $u_{\mathrm{cal}}(x)=\sqrt{A(x)\,w(x)}$. All $R^2$ values shown are in-sample and are reported descriptively: because Model C's regressors are a strict superset of Model B's, in-sample $R^2$ cannot decrease when $w$ is added, so the bootstrap CI on $\Delta R^2$(C$-$B) can never exclude zero by chance and is not evidence on its own. The permutation $p$-value (width shuffled against $A, E_{\mathrm{model}}$, 5,000 resamples) and the $10$-fold cross-validated $\Delta R^2$ are the valid, potentially-negative out-of-sample tests of whether $w$ has genuine incremental predictive value.}",
+        r"\caption{Held-out real-data comparison of calibration-instability models across three public tabular benchmarks ($N=500$ test points; calibration instability $\sigma_{\mathrm{cal}}$ estimated by a smoothed bootstrap with $200$ label draws). Model A uses score-conditional outcome ambiguity $A(x)=\hat p(1-\hat p)$; Model B adds base-model epistemic uncertainty $E_{\mathrm{model}}(x)$; Model C adds Venn--Abers width $w(x)$; Model D replaces $w$ with the theory-predicted composite $u_{\mathrm{cal}}(x)=\sqrt{A(x)\,w(x)}$. All $R^2$ values shown are in-sample and are reported descriptively: because Model C's regressors are a strict superset of Model B's, in-sample $R^2$ cannot decrease when $w$ is added, so the bootstrap CI on $\Delta R^2$(C$-$B) can never exclude zero by chance and is not evidence on its own. The permutation $p$-value (width shuffled against $A, E_{\mathrm{model}}$, 5,000 resamples) and the $10$-fold cross-validated $\Delta R^2$ are the valid, potentially-negative out-of-sample tests of whether $w$ has genuine incremental predictive value.}",
         r"\label{tab:real_data_nested}",
         r"\begin{tabular}{llccc}",
         r"\toprule",
