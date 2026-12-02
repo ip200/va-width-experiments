@@ -50,12 +50,12 @@ def generate_figure2_classifier_bootstrap():
     print("Generating Figure 2: Pointwise width vs calibration instability...")
     df = pd.read_csv(csv_path)
     w = df["width"].values
-    sd = df["bootstrap_sd"].values
+    sd = df["sampling_sd"].values
     u_cal = df["u_cal"].values
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4.2))
 
-    # Panel A: raw width vs bootstrap SD
+    # Panel A: raw width vs sampling SD
     r_w, _ = pearsonr(w, sd)
     rho_w, _ = spearmanr(w, sd)
     ax1.scatter(w, sd, color="#1f77b4", alpha=0.55, edgecolors="none", s=22)
@@ -64,11 +64,11 @@ def generate_figure2_classifier_bootstrap():
     ax1.plot(x_grid, m_w * x_grid + b_w, color="black", lw=1.6,
              label=f"Linear fit (Pearson $r={r_w:.4f}$, Spearman $\\rho={rho_w:.4f}$)")
     ax1.set_xlabel(r"Venn--Abers interval width $w$")
-    ax1.set_ylabel(r"Bootstrap standard deviation $\sigma_{\mathrm{boot}}$")
-    ax1.set_title(r"(a) Raw interval width $w$ vs. $\sigma_{\mathrm{boot}}$")
+    ax1.set_ylabel(r"Sampling standard deviation $\sigma_{\mathrm{samp}}$")
+    ax1.set_title(r"(a) Raw interval width $w$ vs. $\sigma_{\mathrm{samp}}$")
     ax1.legend(loc="upper left", frameon=True, framealpha=0.9)
 
-    # Panel B: U_cal vs bootstrap SD
+    # Panel B: U_cal vs sampling SD
     r_u, _ = pearsonr(u_cal, sd)
     rho_u, _ = spearmanr(u_cal, sd)
     ax2.scatter(u_cal, sd, color="#2ca02c", alpha=0.55, edgecolors="none", s=22)
@@ -77,8 +77,8 @@ def generate_figure2_classifier_bootstrap():
     ax2.plot(x_grid_u, m_u * x_grid_u + b_u, color="black", lw=1.6,
              label=f"Linear fit (Pearson $r={r_u:.4f}$, Spearman $\\rho={rho_u:.4f}$)")
     ax2.set_xlabel(r"Instability index $U_{\mathrm{cal}} = \sqrt{\hat{p}(1-\hat{p})w}$")
-    ax2.set_ylabel(r"Bootstrap standard deviation $\sigma_{\mathrm{boot}}$")
-    ax2.set_title(r"(b) Calibration instability index $U_{\mathrm{cal}}$ vs. $\sigma_{\mathrm{boot}}$")
+    ax2.set_ylabel(r"Sampling standard deviation $\sigma_{\mathrm{samp}}$")
+    ax2.set_title(r"(b) Calibration instability index $U_{\mathrm{cal}}$ vs. $\sigma_{\mathrm{samp}}$")
     ax2.legend(loc="upper left", frameon=True, framealpha=0.9)
 
     plt.tight_layout()
@@ -122,8 +122,8 @@ def generate_figure3_idealised_scaling():
     ax1.set_xticks(n)
     ax1.get_xaxis().set_major_formatter(ticker.ScalarFormatter())
 
-    # Panel B: Bootstrap SD and U_cal vs n
-    ax2.loglog(n, sd, "s-", color="#2ca02c", lw=1.8, label="Bootstrap SD")
+    # Panel B: Monte Carlo SD and U_cal vs n
+    ax2.loglog(n, sd, "s-", color="#2ca02c", lw=1.8, label="Monte Carlo SD")
     fit_sd = np.exp(res_sd.intercept) * (n ** res_sd.slope)
     ax2.loglog(n, fit_sd, ":", color="#2ca02c", lw=1.2, label=f"SD fit (slope = {res_sd.slope:.3f})")
     ax2.loglog(n, ucal, "^-", color="#d62728", lw=1.8, label=r"$U_{\mathrm{cal}}=\sqrt{\hat{p}(1-\hat{p})w}$")
@@ -311,7 +311,7 @@ def generate_figures6_7_and_table4_real_data():
     ax1.legend(loc="upper right", framealpha=0.9)
 
     ax2.set_xlabel("Retained local calibration support (%)")
-    ax2.set_ylabel(r"Calibration bootstrap SD $\sigma_{\mathrm{cal}}$")
+    ax2.set_ylabel(r"Calibration instability $\sigma_{\mathrm{cal}}$")
     ax2.set_title(r"(b) Calibration instability vs. local support")
     ax2.invert_xaxis()
     ax2.set_ylim(0.015, 0.12)
@@ -414,7 +414,7 @@ def generate_table3_cifar_correlations():
     rows_tex = "\n".join(rows)
     table_tex = f"""\\begin{{table}}[htbp]
 \\centering
-\\caption{{Macro-averaged Pearson and Spearman correlations of Venn--Abers interval width with bootstrap instability, annotator disagreement, and annotator entropy in the synthetic CIFAR-10H-inspired crowd-annotation experiment.}}
+\\caption{{Macro-averaged Pearson and Spearman correlations of Venn--Abers interval width with sampling instability, annotator disagreement, and annotator entropy in the synthetic CIFAR-10H-inspired crowd-annotation experiment.}}
 \\label{{tab:cifar_correlations}}
 \\begin{{tabular}}{{lcc}}
 \\toprule

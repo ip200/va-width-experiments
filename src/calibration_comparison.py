@@ -254,8 +254,12 @@ def main():
     print(f"LaTeX Table saved to {table_path}")
 
     
-    # Method C: Epistemic Uncertainty vs. Resampling Instability
-    print("Running Method C (Bootstrap Resampling Uncertainty)...")
+    # Method C: Epistemic Uncertainty vs. Resampling Instability.
+    # Instability is the TRUE sampling SD over M fresh calibration sets from the
+    # known DGP. The nonparametric bootstrap is not used: it is inconsistent for
+    # isotonic estimators at a point (Sen, Banerjee & Woodroofe 2010), so it is
+    # not a valid proxy for IR / VA sampling variability.
+    print("Running Method C (Monte Carlo sampling instability over fresh calibration sets)...")
     N_c = 500
     M = 100
     
@@ -263,14 +267,14 @@ def main():
     s_grid = np.linspace(-1.0, 1.0, 200)
     theta_grid = get_theta(s_grid, 'sigmoidal')
     
-    # Containers for bootstrap predictions
+    # Containers for Monte Carlo predictions
     preds_va_boot = []
     preds_ir_boot = []
     preds_ps_boot = []
     preds_hb_boot = []
     
     # We will also compute VAP widths on a single representative calibration set
-    # to compare its local interval width against the bootstrap variance
+    # to compare its local interval width against the sampling variance
     s_cal_single = rng.uniform(-1, 1, size=N_c)
     y_cal_single = rng.binomial(1, get_theta(s_cal_single, 'sigmoidal'))
     
@@ -279,12 +283,10 @@ def main():
     _, p0_single, p1_single = va_single.predict(s_grid)
     vap_width_single = p1_single - p0_single
     
-    # Run bootstrap resamples
+    # Fresh calibration sets from the known DGP
     for m in range(M):
-        # Sample with replacement
-        idx_boot = rng.choice(N_c, size=N_c, replace=True)
-        s_boot = s_cal_single[idx_boot]
-        y_boot = y_cal_single[idx_boot]
+        s_boot = rng.uniform(-1, 1, size=N_c)
+        y_boot = rng.binomial(1, get_theta(s_boot, 'sigmoidal'))
         
         # Fit and predict for all methods
         ps = LogisticRegression()
@@ -304,7 +306,7 @@ def main():
         p_pt, _, _ = va.predict(s_grid)
         preds_va_boot.append(p_pt)
         
-    # Compute standard deviations across bootstrap runs
+    # Sampling standard deviations across fresh calibration sets
     std_ps = np.std(preds_ps_boot, axis=0)
     std_ir = np.std(preds_ir_boot, axis=0)
     std_hb = np.std(preds_hb_boot, axis=0)
@@ -313,12 +315,12 @@ def main():
     # Plot Method C
     plt.figure(figsize=(9, 6))
     plt.plot(s_grid, vap_width_single, 'b-', lw=2.5, label='VAP Interval Width ($p_1 - p_0$)')
-    plt.plot(s_grid, std_va, 'b--', lw=1.5, label='VAP Bootstrap Std Dev')
-    plt.plot(s_grid, std_ir, 'g-.', lw=1.5, label='Isotonic Reg. Bootstrap Std Dev')
-    plt.plot(s_grid, std_ps, 'r--', lw=1.5, label='Platt Scaling Bootstrap Std Dev')
-    plt.plot(s_grid, std_hb, 'm:', lw=1.5, label='Histogram Binning Bootstrap Std Dev')
+    plt.plot(s_grid, std_va, 'b--', lw=1.5, label='VAP Sampling Std Dev')
+    plt.plot(s_grid, std_ir, 'g-.', lw=1.5, label='Isotonic Reg. Sampling Std Dev')
+    plt.plot(s_grid, std_ps, 'r--', lw=1.5, label='Platt Scaling Sampling Std Dev')
+    plt.plot(s_grid, std_hb, 'm:', lw=1.5, label='Histogram Binning Sampling Std Dev')
     
-    plt.title('Comparison of Finite-Sample Instability (Bootstrap Std. Dev. vs. VAP Width)', fontsize=13)
+    plt.title('Comparison of Finite-Sample Instability (Sampling Std. Dev. vs. VAP Width)', fontsize=13)
     plt.xlabel('Score ($s$)', fontsize=11)
     plt.ylabel('Uncertainty / Instability Measure', fontsize=11)
     plt.grid(True, alpha=0.3)
@@ -328,16 +330,16 @@ def main():
     bootstrap_plot_path = os.path.join(paper_dir, 'calibration_uncertainty_bootstrap.png')
     plt.savefig(bootstrap_plot_path, dpi=300)
     plt.close()
-    print(f"Bootstrap instability plot saved to {bootstrap_plot_path}")
+    print(f"Sampling instability plot saved to {bootstrap_plot_path}")
 
-    # Method C Scatter Plot: VAP Width vs Bootstrap SD
+    # Method C Scatter Plot: VAP Width vs Sampling SD
     from scipy.stats import pearsonr, spearmanr
     p_corr, _ = pearsonr(std_va, vap_width_single)
     s_corr, _ = spearmanr(std_va, vap_width_single)
     plt.figure(figsize=(7, 5))
     plt.scatter(std_va, vap_width_single, color='blue', alpha=0.6, edgecolors='none')
-    plt.title(f'VAP Width vs. Bootstrap Instability (Pearson={p_corr:.3f}, Spearman={s_corr:.3f})')
-    plt.xlabel('Bootstrap Standard Deviation of VAP')
+    plt.title(f'VAP Width vs. Sampling Instability (Pearson={p_corr:.3f}, Spearman={s_corr:.3f})')
+    plt.xlabel('Sampling Standard Deviation of VAP')
     plt.ylabel('VAP Interval Width ($p_1 - p_0$)')
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
@@ -401,13 +403,21 @@ def main():
         _, pred = va.predict_proba(p_test)
         widths = pred[:, 1] - pred[:, 0]
         
-        # Bootstrap VAP
+        # Sampling instability: fresh calibration sets drawn from the same
+        # simulated DGP (new feature vectors, new logits, new Bernoulli labels),
+        # scored by the SAME fixed base classifier. Replaces the nonparametric
+        # bootstrap, which is inconsistent for isotonic/VA calibration.
         M_b = 100
         boot_preds = []
         for m in range(M_b):
-            idx = rng_c.choice(cal_size_c, size=cal_size_c, replace=True)
+            X_new = rng_c.normal(size=(cal_size_c, d_c))
+            logits_new = rng_c.normal(size=(cal_size_c, 10))
+            e_new = np.exp(logits_new - np.max(logits_new, axis=1, keepdims=True))
+            soft_new = e_new / np.sum(e_new, axis=1, keepdims=True)
+            y_new = rng_c.binomial(1, soft_new[:, class_idx])
+            sc_new = base_clf.predict_proba(X_new)[:, 1]
             va_b = VennAbers()
-            va_b.fit(p_cal[idx], y_cal_real[idx])
+            va_b.fit(np.column_stack([1.0 - sc_new, sc_new]), y_new)
             _, pred_b = va_b.predict_proba(p_test)
             pb0, pb1 = pred_b[:, 0], pred_b[:, 1]
             p_hat = 0.5 * (pb0 + pb1)
@@ -431,7 +441,7 @@ def main():
     data_dir = os.path.join(os.path.dirname(paper_dir), "data")
     os.makedirs(data_dir, exist_ok=True)
     cifar_df = pd.DataFrame([
-        {"Quantity": "Bootstrap Instability", "Pearson": float(np.mean(pearson_sd)), "Spearman": float(np.mean(spearman_sd))},
+        {"Quantity": "Sampling Instability", "Pearson": float(np.mean(pearson_sd)), "Spearman": float(np.mean(spearman_sd))},
         {"Quantity": "Annotator Disagreement", "Pearson": float(np.mean(pearson_dis)), "Spearman": float(np.mean(spearman_dis))},
         {"Quantity": "Annotator Entropy", "Pearson": float(np.mean(pearson_ent)), "Spearman": float(np.mean(spearman_ent))},
     ])
@@ -450,7 +460,7 @@ def main():
         f.write("\\toprule\n")
         f.write("Quantity & Pearson Correlation & Spearman Correlation \\\\\n")
         f.write("\\midrule\n")
-        f.write(f"Bootstrap Instability & {np.mean(pearson_sd):.4f} & {np.mean(spearman_sd):.4f} \\\\\n")
+        f.write(f"Sampling Instability & {np.mean(pearson_sd):.4f} & {np.mean(spearman_sd):.4f} \\\\\n")
         f.write(f"Annotator Disagreement & {np.mean(pearson_dis):.4f} & {np.mean(spearman_dis):.4f} \\\\\n")
         f.write(f"Annotator Entropy & {np.mean(pearson_ent):.4f} & {np.mean(spearman_ent):.4f} \\\\\n")
         f.write("\\bottomrule\n")

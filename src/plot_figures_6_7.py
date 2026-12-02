@@ -42,7 +42,7 @@ def plot_figure_6(df_thinning, paper_dir):
     """
     Plots Figure 6: Controlled local calibration support thinning.
     Panel (a): Mean Venn--Abers width vs. retained local support.
-    Panel (b): Calibration bootstrap SD vs. retained local support.
+    Panel (b): Calibration instability (smoothed bootstrap) vs. retained local support.
     Panel (c): Base-model epistemic SD (invariant by construction).
     """
     print("Plotting Figure 6: Real-Data Local Support Thinning...")
@@ -67,7 +67,7 @@ def plot_figure_6(df_thinning, paper_dir):
         ax1.plot(fracs, mean_by_frac["mean_width"], f"{markers[ds]}-", color=palette[ds],
                  lw=1.8, label=ds_labels[ds])
         
-        # Panel B: Calibration Bootstrap SD vs retained fraction
+        # Panel B: Calibration instability (smoothed bootstrap) vs retained fraction
         ax2.plot(fracs, mean_by_frac["mean_sigma_cal"], f"{markers[ds]}-", color=palette[ds],
                  lw=1.8, label=ds_labels[ds])
 
@@ -85,7 +85,7 @@ def plot_figure_6(df_thinning, paper_dir):
 
     # Format Panel B - Headroom for North-East legend
     ax2.set_xlabel("Retained local calibration support (%)")
-    ax2.set_ylabel(r"Calibration bootstrap SD $\sigma_{\mathrm{cal}}$")
+    ax2.set_ylabel(r"Calibration instability $\sigma_{\mathrm{cal}}$")
     ax2.set_title(r"(b) Calibration instability vs. local support")
     ax2.invert_xaxis()
     ax2.set_ylim(0.015, 0.12)

@@ -2,8 +2,8 @@
 src/generate_figure_width_vs_instability.py
 
 Generates publication-quality 2-panel figure:
-  - Panel (a): Raw Venn--Abers interval width w vs Bootstrap calibration SD
-  - Panel (b): Instability index U_cal vs Bootstrap calibration SD
+  - Panel (a): Raw Venn--Abers interval width w vs Monte Carlo sampling SD of the calibrated probability
+  - Panel (b): Instability index U_cal vs Monte Carlo sampling SD of the calibrated probability
 
 Outputs:
   - paper/width_vs_bootstrap_instability.png (300 DPI)
@@ -50,7 +50,7 @@ def generate_figure(csv_path: str = None):
     df = pd.read_csv(csv_path)
     w = df["width"].values
     u_cal = df["u_cal"].values
-    sd = df["bootstrap_sd"].values
+    sd = df["sampling_sd"].values
     
     # Compute correlations
     r_w, _ = pearsonr(w, sd)
@@ -74,13 +74,13 @@ def generate_figure(csv_path: str = None):
     
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 4.0), sharey=True)
     
-    # Panel (a): Raw width vs Bootstrap SD
+    # Panel (a): Raw width vs sampling SD
     ax1.scatter(w, sd, color="#1f77b4", alpha=0.55, edgecolors="none", s=22, label="Test instances")
     w_grid = np.linspace(w.min(), w.max(), 100)
     ax1.plot(w_grid, reg_w.intercept + reg_w.slope * w_grid, color="#0b3c5d", lw=2.0,
              label=f"Linear trend")
     ax1.set_xlabel(r"Venn--Abers interval width $w$")
-    ax1.set_ylabel(r"Bootstrap standard deviation $\sigma_{\mathrm{boot}}$")
+    ax1.set_ylabel(r"Sampling standard deviation $\sigma_{\mathrm{samp}}$")
     ax1.set_title(r"(a) Raw interval width vs. instability")
     
     # Info box for panel (a)
@@ -91,7 +91,7 @@ def generate_figure(csv_path: str = None):
              fontsize=8.5, bbox=dict(boxstyle="round,pad=0.4", facecolor="white", edgecolor="#cccccc", alpha=0.9))
     ax1.legend(loc="lower right", framealpha=0.9)
     
-    # Panel (b): U_cal vs Bootstrap SD
+    # Panel (b): U_cal vs sampling SD
     ax2.scatter(u_cal, sd, color="#d62728", alpha=0.55, edgecolors="none", s=22, label="Test instances")
     u_grid = np.linspace(u_cal.min(), u_cal.max(), 100)
     ax2.plot(u_grid, reg_u.intercept + reg_u.slope * u_grid, color="#8b0000", lw=2.0,
