@@ -96,8 +96,8 @@ def generate_figure1_idealised_scaling():
     ax1.set_xticks(n)
     ax1.get_xaxis().set_major_formatter(ticker.ScalarFormatter())
     
-    # Panel (b): Bootstrap SD and U_cal vs n
-    ax2.loglog(n, sd, 's-', color='#2ca02c', lw=1.8, label='Bootstrap SD')
+    # Panel (b): Monte Carlo SD and U_cal vs n
+    ax2.loglog(n, sd, 's-', color='#2ca02c', lw=1.8, label='Monte Carlo SD')
     fit_sd = np.exp(res_sd.intercept) * (n ** res_sd.slope)
     ax2.loglog(n, fit_sd, ':', color='#2ca02c', lw=1.2, label=f'SD fit (slope = {res_sd.slope:.3f})')
     
@@ -218,7 +218,7 @@ def generate_figure3_width_vs_instability():
     df = pd.read_csv(csv_file)
     w = df["width"].values
     u_cal = df["u_cal"].values
-    sd = df["bootstrap_sd"].values
+    sd = df["sampling_sd"].values
     
     r_w, _ = pearsonr(w, sd)
     rho_w, _ = spearmanr(w, sd)
@@ -234,7 +234,7 @@ def generate_figure3_width_vs_instability():
     w_grid = np.linspace(w.min(), w.max(), 100)
     ax1.plot(w_grid, reg_w.intercept + reg_w.slope * w_grid, color="#0b3c5d", lw=2.0, label="Linear trend")
     ax1.set_xlabel(r"Venn--Abers interval width $w$")
-    ax1.set_ylabel(r"Bootstrap standard deviation $\sigma_{\mathrm{boot}}$")
+    ax1.set_ylabel(r"Sampling standard deviation $\sigma_{\mathrm{samp}}$")
     ax1.set_title(r"(a) Raw interval width vs. instability")
     text_a = f"Pearson $r = {r_w:.4f}$\nSpearman $\\rho = {rho_w:.4f}$"
     ax1.text(0.05, 0.95, text_a, transform=ax1.transAxes, verticalalignment="top",

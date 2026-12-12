@@ -66,7 +66,7 @@ def verify_manifest_consistency(root_dir):
     df_boot = pd.read_csv(os.path.join(data_dir, "classifier_bootstrap_n500.csv"))
     w = df_boot["width"].values
     u = df_boot["u_cal"].values
-    sd = df_boot["bootstrap_sd"].values
+    sd = df_boot["sampling_sd"].values
     n_test = len(df_boot)
     pw, _ = pearsonr(w, sd)
     sw, _ = spearmanr(w, sd)

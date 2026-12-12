@@ -1,11 +1,21 @@
 """
 src/run_experiment_classifier_bootstrap_n500.py
 
-Runs the classifier-based bootstrap experiment at N_cal = 500.
-Generates pointwise interval width w, true midpoint probability p_mid = (p0 + p1) / 2,
+Runs the classifier-based calibration-instability experiment at N_cal = 500.
+Generates pointwise interval width w, midpoint probability p_mid = (p0 + p1) / 2,
 standard log-loss merge p_va = p1 / (1 - p0 + p1),
 instability index U_cal = sqrt(p_mid * (1 - p_mid) * w),
-and bootstrap standard deviation of p_mid across M resamples.
+and the true sampling standard deviation of p_mid across M FRESH calibration
+sets drawn from the known data-generating process (base model and test points
+held fixed).
+
+Why not the bootstrap: the nonparametric bootstrap is inconsistent for isotonic
+estimators at a fixed point (Kosorok 2008; Sen, Banerjee & Woodroofe 2010, Ann.
+Statist. 38, 1953-1977): the bootstrap distribution has no weak limit, so the
+bootstrap SD is a noisy, non-convergent proxy for the sampling SD. Because this
+experiment is synthetic, the sampling SD can be computed exactly by Monte Carlo.
+The old bootstrap SD is still computed and saved (column `bootstrap_sd`) for
+comparison only; all reported metrics use `sampling_sd`.
 
 Saves canonical output to data/classifier_bootstrap_n500.csv and prints
 the exact Pearson, Spearman, and multiplicative MAE metrics.
@@ -40,7 +50,7 @@ def run_classifier_bootstrap_experiment(
     M: int = 200,
     seed: int = 42,
 ):
-    print(f"Running classifier-based bootstrap experiment (N_cal={n_cal}, M={M}, seed={seed})...")
+    print(f"Running classifier-based calibration-instability experiment (N_cal={n_cal}, M={M}, seed={seed})...")
     rng = set_seed(seed)
 
     # 1. Generate Training Data
@@ -79,40 +89,48 @@ def run_classifier_bootstrap_experiment(
     p_va = p1 / (1.0 - p0 + p1)
     u_cal = np.sqrt(p_mid * (1.0 - p_mid) * w)
 
-    # 6. Bootstrap Resampling on Calibration Set (bootstrapping midpoint p_mid;
-    # base model and test scores held fixed, only calibration scores/labels resample)
-    print(f"Running {M} bootstrap resamples on calibration set...")
-    boot_preds = np.zeros((M, n_test))
-
+    # 6. True sampling SD: M fresh calibration sets from the known DGP, scored
+    # with the SAME fixed base model; only the calibration sample changes.
+    print(f"Drawing {M} fresh calibration sets for the sampling SD...")
+    mc_preds = np.zeros((M, n_test))
     for m in range(M):
-        boot_rng = set_seed(seed * 1000 + m)
+        mc_rng = set_seed(seed * 1000 + m)
+        x_cal_m = mc_rng.uniform(-2.0, 2.0, size=n_cal)
+        y_cal_m = mc_rng.binomial(1, clip01(true_probability_1d(x_cal_m)))
+        s_cal_m = base_clf.predict_proba(x_cal_m.reshape(-1, 1))[:, 1]
+        _, _, mid_m, _ = exact_va_probs(s_cal_m, y_cal_m, s_test)
+        mc_preds[m, :] = mid_m
+    sampling_sd = np.std(mc_preds, axis=0, ddof=1)
+
+    # 6b. Nonparametric bootstrap of the single calibration set, kept ONLY to
+    # document its behaviour against the true sampling SD (inconsistent for
+    # isotonic estimators; not used for any reported metric).
+    boot_preds = np.zeros((M, n_test))
+    for m in range(M):
+        boot_rng = set_seed(seed * 2000 + m)
         idx_boot = boot_rng.choice(n_cal, size=n_cal, replace=True)
-        s_cal_b = s_cal[idx_boot]
-        y_cal_b = y_cal[idx_boot]
-
-        _, _, mid_b, _ = exact_va_probs(s_cal_b, y_cal_b, s_test)
+        _, _, mid_b, _ = exact_va_probs(s_cal[idx_boot], y_cal[idx_boot], s_test)
         boot_preds[m, :] = mid_b
-
-    bootstrap_sd = np.std(boot_preds, axis=0)
+    bootstrap_sd = np.std(boot_preds, axis=0, ddof=1)
 
     # 7. Compute Summary Statistics
-    pearson_w, pval_pw = pearsonr(w, bootstrap_sd)
-    spearman_w, pval_sw = spearmanr(w, bootstrap_sd)
-    pearson_u, pval_pu = pearsonr(u_cal, bootstrap_sd)
-    spearman_u, pval_su = spearmanr(u_cal, bootstrap_sd)
+    pearson_w, pval_pw = pearsonr(w, sampling_sd)
+    spearman_w, pval_sw = spearmanr(w, sampling_sd)
+    pearson_u, pval_pu = pearsonr(u_cal, sampling_sd)
+    spearman_u, pval_su = spearmanr(u_cal, sampling_sd)
 
     # 8. Held-Out Multiplicative Fit: SD ~ c * metric
     fit_idx = np.arange(0, n_test, 2)
     eval_idx = np.arange(1, n_test, 2)
 
-    c_w = np.sum(bootstrap_sd[fit_idx] * w[fit_idx]) / np.sum(w[fit_idx] ** 2)
-    c_u = np.sum(bootstrap_sd[fit_idx] * u_cal[fit_idx]) / np.sum(u_cal[fit_idx] ** 2)
+    c_w = np.sum(sampling_sd[fit_idx] * w[fit_idx]) / np.sum(w[fit_idx] ** 2)
+    c_u = np.sum(sampling_sd[fit_idx] * u_cal[fit_idx]) / np.sum(u_cal[fit_idx] ** 2)
 
     pred_sd_w = c_w * w[eval_idx]
     pred_sd_u = c_u * u_cal[eval_idx]
 
-    mae_w = float(np.mean(np.abs(bootstrap_sd[eval_idx] - pred_sd_w)))
-    mae_u = float(np.mean(np.abs(bootstrap_sd[eval_idx] - pred_sd_u)))
+    mae_w = float(np.mean(np.abs(sampling_sd[eval_idx] - pred_sd_w)))
+    mae_u = float(np.mean(np.abs(sampling_sd[eval_idx] - pred_sd_u)))
 
     print("\n" + "=" * 50)
     print("EXPERIMENTAL RESULTS SUMMARY:")
@@ -125,6 +143,10 @@ def run_classifier_bootstrap_experiment(
     print(f"  Pearson correlation:  {pearson_u:.4f} (p = {pval_pu:.2e})")
     print(f"  Spearman correlation: {spearman_u:.4f} (p = {pval_su:.2e})")
     print(f"  Held-out fit MAE:     {mae_u:.4f} (c_u = {c_u:.4f})")
+    boot_ratio = bootstrap_sd / sampling_sd
+    print(f"Bootstrap SD / sampling SD: mean {boot_ratio.mean():.3f}, "
+          f"pointwise CV {boot_ratio.std() / boot_ratio.mean():.3f}, "
+          f"corr {pearsonr(bootstrap_sd, sampling_sd)[0]:.3f}")
     print("=" * 50)
 
     # 9. Save Pointwise DataFrame to Canonical Path
@@ -137,6 +159,7 @@ def run_classifier_bootstrap_experiment(
         "p1": p1,
         "width": w,
         "u_cal": u_cal,
+        "sampling_sd": sampling_sd,
         "bootstrap_sd": bootstrap_sd,
     })
 
@@ -157,6 +180,8 @@ def run_classifier_bootstrap_experiment(
         "mae_u": float(mae_u),
         "c_w": float(c_w),
         "c_u": float(c_u),
+        "bootstrap_to_sampling_ratio_mean": float(boot_ratio.mean()),
+        "bootstrap_sampling_pearson": float(pearsonr(bootstrap_sd, sampling_sd)[0]),
     }
     return df, metrics
 
